@@ -136,18 +136,22 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
   async function routeChange(v: RecordData) {
     try {
       const rotas = await all("rotas");
+      // A rota atual também entra: reaplicá-la leva à viagem as paradas e endereços alterados no cadastro.
       const choices = rotas
-        .filter((r) => r.id !== v.rotaId && r.ativa)
-        .map((r) => ({ value: r.id, label: r.nome }));
+        .filter((r) => r.ativa)
+        .map((r) => ({
+          value: r.id,
+          label: r.id === v.rotaId ? `${r.nome} (atual · atualizar paradas)` : r.nome,
+        }));
       setAction({
-        title: "Trocar rota da viagem",
+        title: "Trocar ou atualizar rota da viagem",
         path: `operacao/viagens/${v.id}/rota`,
         method: "PATCH",
         fields: [
-          field("rotaId", "Nova rota", "select", { options: choices }),
+          field("rotaId", "Rota", "select", { options: choices }),
           reason,
         ],
-        help: "Se alguma parada deixar de existir na nova rota, escolha abaixo como resolver cada participação. A troca só será feita quando todas estiverem resolvidas.",
+        help: "Escolha a rota atual para trazer as paradas e endereços alterados no cadastro de rotas. Se alguma parada deixar de existir, resolva os passageiros em \"Trocar rota e resolver passageiros\".",
         map: (d) => ({ ...d, resolucoes: [] }),
       });
     } catch (e) {
@@ -449,7 +453,7 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                     className="secondary"
                     onClick={() => routeChange(selected)}
                   >
-                    Trocar rota mantendo paradas
+                    Trocar ou atualizar rota
                   </button>
                   <button
                     className="secondary"
@@ -754,7 +758,24 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                       </div>
                       {view.type === "passageiros" &&
                         (p.embarques?.length ? (
-                          <Badge value="CONFIRMADA" />
+                          <div className="inline">
+                            <Badge value="CONFIRMADA" />
+                            {view.trecho?.status === "EM_ANDAMENTO" && (
+                              <button
+                                className="secondary"
+                                onClick={() =>
+                                  setAction({
+                                    title: "Desfazer embarque",
+                                    fields: [reason],
+                                    path: `operacao/embarques/${p.embarques[0].id}/estornar`,
+                                    help: `O embarque de ${p.estudante?.usuario?.nome} deixa de contar. O motorista pode registrar de novo se o estudante embarcar.`,
+                                  })
+                                }
+                              >
+                                Desfazer embarque
+                              </button>
+                            )}
+                          </div>
                         ) : view.trecho?.status === "EM_ANDAMENTO" ? (
                           <button
                             className="secondary"

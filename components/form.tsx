@@ -90,7 +90,8 @@ export function Editor({
   const [errors, setErrors] = useState<Record<string, string[]>>({});
   const [busy, setBusy] = useState(false);
   const [loading, setLoading] = useState(fields.some((f) => f.source));
-  const [candidate, setCandidate] = useState("");
+  // Um seletor "Escolha um ponto" por lista ordenada (a rota tem ida e volta no mesmo formulário).
+  const [candidate, setCandidate] = useState<Record<string, string>>({});
   const [changed, setChanged] = useState<Set<string>>(new Set());
   useEffect(() => {
     let active = true;
@@ -141,6 +142,11 @@ export function Editor({
       for (const f of fields) {
         if (partial && !changed.has(f.name) && f.name !== "motivo") continue;
         const v = values[f.name];
+        // Lista opcional vazia (volta da rota): null desfaz a lista que existia; num cadastro novo, não envia.
+        if (f.type === "ordered" && !f.required && !v?.length) {
+          if (initial[f.name]?.length) data[f.name] = null;
+          continue;
+        }
         if ((v === "" || v === undefined) && !f.required) {
           if (
             initial[f.name] != null ||
@@ -254,8 +260,10 @@ export function Editor({
                   <div className="inline">
                     <select
                       aria-label="Escolher parada"
-                      value={candidate}
-                      onChange={(e) => setCandidate(e.target.value)}
+                      value={candidate[f.name] || ""}
+                      onChange={(e) =>
+                        setCandidate((atual) => ({ ...atual, [f.name]: e.target.value }))
+                      }
                     >
                       <option value="">Escolha um ponto…</option>
                       {(choices[f.source!] || [])
@@ -269,10 +277,10 @@ export function Editor({
                     <button
                       type="button"
                       className="secondary"
-                      disabled={!candidate}
+                      disabled={!candidate[f.name]}
                       onClick={() => {
-                        change(f.name, [...values[f.name], candidate]);
-                        setCandidate("");
+                        change(f.name, [...values[f.name], candidate[f.name]]);
+                        setCandidate((atual) => ({ ...atual, [f.name]: "" }));
                       }}
                     >
                       <Plus size={16} />

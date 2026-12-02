@@ -229,13 +229,18 @@ export const resources: Resource[] = [
     singular: "rota",
     path: "rotas",
     description:
-      "Organize as paradas na ordem certa. A volta segue o caminho inverso.",
+      "Organize as paradas da ida e da volta na ordem em que o ônibus passa.",
     fields: [
       field("nome", "Nome da rota"),
       field("descricao", "Descrição", "textarea", { required: false }),
       field("pontoIds", "Paradas da ida", "ordered", {
         source: "pontos-parada",
-        hint: "Comece por Prefeitura e Praça, em Pedro Osório, e adicione ao menos um destino.",
+        hint: "Comece em Pedro Osório e termine fora dele, com ao menos duas paradas.",
+      }),
+      field("pontoIdsVolta", "Paradas da volta", "ordered", {
+        source: "pontos-parada",
+        required: false,
+        hint: "Comece fora de Pedro Osório e termine nele. Deixe vazio para a volta seguir a ida ao contrário.",
       }),
     ],
     columns: [

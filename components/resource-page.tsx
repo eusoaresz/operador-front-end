@@ -137,10 +137,15 @@ export function ResourcePage({
         );
       if (r.key === "unidades")
         fields = fields.filter((f) => f.name !== "instituicaoEnsinoId");
-      if (r.key === "rotas")
-        initial.pontoIds = value.paradas.map(
-          (p: RecordData) => p.pontoParadaId || p.pontoParada.id,
-        );
+      if (r.key === "rotas") {
+        // A rota guarda ida e volta na mesma lista; cada campo recebe só o seu sentido.
+        const ids = (sentido: string) =>
+          value.paradas
+            .filter((p: RecordData) => (p.sentido || "IDA") === sentido)
+            .map((p: RecordData) => p.pontoParadaId || p.pontoParada.id);
+        initial.pontoIds = ids("IDA");
+        initial.pontoIdsVolta = ids("VOLTA");
+      }
       if (r.key !== "escalas") fields = [...fields, reason];
       setEdit({
         title: `Editar ${r.singular}`,
