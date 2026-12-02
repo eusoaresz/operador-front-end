@@ -11,11 +11,44 @@ let token: string | null = null;
 export function setToken(value: string | null) {
   token = value;
 }
+// Sessão de 1 h no back: enquanto o operador usa o painel, troca o token por um novo depois de 30 min.
+// Quem fica mais de 1 h parado precisa entrar de novo.
+const RENOVAR_APOS_MS = 30 * 60_000;
+let renovando: Promise<void> | null = null;
+function emitidoHa(atual: string) {
+  try {
+    const { iat } = JSON.parse(
+      atob(atual.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")),
+    );
+    return Date.now() - iat * 1000;
+  } catch {
+    return 0;
+  }
+}
+function renovarSessao(atual: string) {
+  renovando ??= fetch("/api/v1/auth/renovar", {
+    method: "POST",
+    cache: "no-store",
+    headers: { Authorization: `Bearer ${atual}` },
+  })
+    .then(async (res) => {
+      // Só troca se ninguém saiu ou entrou em outra conta enquanto isso.
+      if (!res.ok || token !== atual) return;
+      token = (await res.json()).token;
+      sessionStorage.setItem("unibus-token", token!);
+    })
+    .catch(() => undefined)
+    .finally(() => {
+      renovando = null;
+    });
+}
 export async function api(
   path: string,
   method = "GET",
   body?: unknown,
 ): Promise<any> {
+  if (token && !path.startsWith("auth/") && emitidoHa(token) > RENOVAR_APOS_MS)
+    renovarSessao(token);
   let response: Response;
   try {
     response = await fetch(`/api/v1/${path}`, {
