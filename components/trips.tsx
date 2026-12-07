@@ -8,6 +8,7 @@ import {
   ChevronRight,
   Plus,
   RefreshCw,
+  X,
 } from "lucide-react";
 import { all, api, date, dateTime, rows } from "../lib/api";
 import {
@@ -76,6 +77,13 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
       trecho?: RecordData;
     } | null>(null);
   const [listPage, setListPage] = useState(1);
+  const [recursos, setRecursos] = useState<{ motoristas: RecordData[]; veiculos: RecordData[] } | null>(null);
+  const motorista = (id?: string) =>
+    recursos?.motoristas.find((m) => m.id === id)?.usuario?.nome;
+  const veiculo = (id?: string) => {
+    const v = recursos?.veiculos.find((x) => x.id === id);
+    return v && `${v.identificacao || labels[v.tipo] || "Veículo"} · ${v.placa}`;
+  };
   const load = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -97,7 +105,13 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
   }, [load]);
   async function detail(id: string) {
     try {
-      setSelected(await api(`viagens/${id}`));
+      const [viagem, motoristas, veiculos] = await Promise.all([
+        api(`viagens/${id}`),
+        recursos ? recursos.motoristas : all("motoristas"),
+        recursos ? recursos.veiculos : all("veiculos"),
+      ]);
+      setRecursos({ motoristas, veiculos });
+      setSelected(viagem);
     } catch (e) {
       setError((e as Error).message);
     }
@@ -299,6 +313,18 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
             </option>
           ))}
         </select>
+        {(day || status) && (
+          <button
+            className="text-button"
+            onClick={() => {
+              setDay("");
+              setStatus("");
+              setPage(1);
+            }}
+          >
+            <X size={16} /> Limpar filtros
+          </button>
+        )}
         <button className="icon" aria-label="Atualizar viagens" onClick={load}>
           <RefreshCw size={18} />
         </button>
@@ -327,10 +353,15 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
         </div>
       ) : (
         <div className="trip-grid">
-          {items.map((v) => (
+        {items.map((v, i) => (
+          <div key={v.id} style={{ display: "contents" }}>
+            {(i === 0 || v.data !== items[i - 1].data || v.turno !== items[i - 1].turno) && (
+              <h2 className={`trip-group turno-${v.turno}`}>
+                {date(v.data)} · {labels[v.turno]}
+              </h2>
+            )}
             <button
-              className="trip-card"
-              key={v.id}
+              className={`trip-card turno-${v.turno}`}
               onClick={() => detail(v.id)}
             >
               <div className="spread">
@@ -340,14 +371,11 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                 <Badge value={v.status} />
               </div>
               <h3>{v.nomeRota}</h3>
-              <p>
-                {date(v.data)} · {labels[v.turno]}
-              </p>
               <div className="trip-times">
                 {v.trechos.map((t: RecordData) => (
                   <div key={t.id}>
                     <small>{labels[t.sentido]}</small>
-                    <strong>{dateTime(t.saidaPrevistaEm)}</strong>
+                    <strong>{dateTime(t.saidaPrevistaEm).split(", ")[1]}</strong>
                     <span>{labels[t.status]}</span>
                   </div>
                 ))}
@@ -361,16 +389,22 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                 Acompanhar viagem <ArrowRight size={17} />
               </span>
             </button>
-          ))}
+          </div>
+        ))}
         </div>
       )}
       {!busy && !items.length && (
         <div className="empty panel">
           <Bus size={36} />
-          <h3>Seu próximo caminho começa aqui</h3>
+          <h3>
+            {day
+              ? `Nenhuma viagem em ${new Date(day + "T12:00").toLocaleDateString("pt-BR", { weekday: "long", day: "2-digit", month: "2-digit" })}`
+              : "Seu próximo caminho começa aqui"}
+          </h3>
           <p>
-            Planeje uma viagem ou ajuste os filtros para encontrar as
-            anteriores.
+            {day
+              ? "Não há viagem nesse dia com esses filtros. Fins de semana não têm viagem."
+              : "Planeje uma viagem ou ajuste os filtros para encontrar as anteriores."}
           </p>
         </div>
       )}
@@ -489,20 +523,108 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                   {dateTime(t.saidaPrevistaEm)} <ArrowRight size={13} />{" "}
                   {dateTime(t.chegadaPrevistaEm)}
                 </p>
-                <p className="muted">
-                  Capacidade: {t.capacidade ?? "a alocar"}
-                  {t.capacidadeExtra ? ` + ${t.capacidadeExtra} extras` : ""} ·
-                  Tarifa: R$ {t.tarifa}
-                </p>
-                <ol className="stops">
-                  {t.paradas.map((p: RecordData) => (
-                    <li key={p.id}>
-                      {p.nome}
-                      <small>{p.cidade}</small>
-                    </li>
-                  ))}
-                </ol>
+                <div className="recursos-trecho">
+                  <span>
+                    <small>Motorista</small>
+                    {t.motoristaId ? (
+                      motorista(t.motoristaId) ?? "—"
+                    ) : (
+                      <b className="falta">Sem motorista</b>
+                    )}
+                  </span>
+                  <span>
+                    <small>Veículo</small>
+                    {t.veiculoId ? (
+                      veiculo(t.veiculoId) ?? "—"
+                    ) : (
+                      <b className="falta">Sem veículo</b>
+                    )}
+                  </span>
+                  <span>
+                    <small>Lugares · Tarifa</small>
+                    {t.capacidade ?? "—"} · R$ {t.tarifa}
+                  </span>
+                  {t.motoristaExtraId && (
+                    <span>
+                      <small>Extra (+{t.capacidadeExtra} lugares)</small>
+                      {motorista(t.motoristaExtraId)} · {veiculo(t.veiculoExtraId)}
+                    </span>
+                  )}
+                </div>
+                <details className="itinerario">
+                  <summary>
+                    Itinerário · {t.paradas.length} paradas
+                    {t.paradas.length > 1 &&
+                      ` · ${t.paradas[0].cidade} → ${t.paradas[t.paradas.length - 1].cidade}`}
+                  </summary>
+                  <ol className="stops">
+                    {t.paradas.map((p: RecordData) => (
+                      <li key={p.id}>
+                        {p.nome}
+                        <small>{p.cidade}</small>
+                      </li>
+                    ))}
+                  </ol>
+                </details>
                 <div className="action-grid">
+                  {["ABERTO", "FECHADO"].includes(t.status) && (
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          confirm(
+                            "Iniciar trecho",
+                            act(t, "iniciar"),
+                            false,
+                            "Inicia a execução e encerra as janelas operacionais. Confira os recursos antes de continuar.",
+                          )
+                        }
+                      >
+                        Iniciar trecho
+                      </button>
+                  )}
+                  {t.status === "EM_ANDAMENTO" && (
+                    <>
+                      <button
+                        className="primary"
+                        onClick={() =>
+                          confirm(
+                            "Concluir trecho",
+                            act(t, "concluir"),
+                            false,
+                            "A conclusão apura faltas dos estudantes confirmados sem embarque. Confira os registros de presença antes de confirmar.",
+                          )
+                        }
+                      >
+                        Concluir e apurar faltas
+                      </button>
+                      <button
+                        className="secondary"
+                        onClick={() =>
+                          setAction({
+                            title: "Registrar embarque por código",
+                            fields: [
+                              field(
+                                "qr",
+                                "Conteúdo do QR de embarque",
+                                "textarea",
+                              ),
+                            ],
+                            path: act(t, "embarques"),
+                          })
+                        }
+                      >
+                        Registrar código de embarque
+                      </button>
+                    </>
+                  )}
+                  {t.status !== "RASCUNHO" && (
+                      <button
+                        className="secondary"
+                        onClick={() => list(t, "passageiros")}
+                      >
+                        Passageiros e embarques
+                      </button>
+                  )}
                   {["RASCUNHO", "ABERTO", "FECHADO"].includes(t.status) && (
                     <button
                       className="secondary"
@@ -538,24 +660,19 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                       Alocar recursos
                     </button>
                   )}
-                  {t.status !== "RASCUNHO" && (
-                    <>
-                      <button
-                        className="secondary"
-                        onClick={() => list(t, "passageiros")}
-                      >
-                        Passageiros e embarques
-                      </button>
+                </div>
+                {t.status !== "RASCUNHO" && (
+                  <details className="mais-acoes">
+                    <summary>Mais ações</summary>
+                    <div className="action-grid">
                       <button
                         className="secondary"
                         onClick={() => list(t, "fila")}
                       >
                         Fila de espera
                       </button>
-                    </>
-                  )}
-                  {["ABERTO", "FECHADO"].includes(t.status) && (
-                    <>
+                      {["ABERTO", "FECHADO"].includes(t.status) && (
+                        <>
                       <button
                         className="secondary"
                         onClick={() =>
@@ -667,26 +784,14 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                         className="secondary"
                         onClick={() =>
                           confirm(
-                            "Comunicar indisponibilidade",
+                            "Avisar a fila: sem van extra",
                             act(t, "indisponibilidade"),
                             true,
+                            "Envia uma notificação só para quem está na fila de espera dizendo que não haverá transporte adicional. Não cancela o trecho nem avisa quem já confirmou.",
                           )
                         }
                       >
-                        Comunicar indisponibilidade
-                      </button>
-                      <button
-                        className="primary"
-                        onClick={() =>
-                          confirm(
-                            "Iniciar trecho",
-                            act(t, "iniciar"),
-                            false,
-                            "Inicia a execução e encerra as janelas operacionais. Confira os recursos antes de continuar.",
-                          )
-                        }
-                      >
-                        Iniciar trecho
+                        Avisar a fila: sem van extra
                       </button>
                       <button
                         className="danger-outline"
@@ -696,44 +801,11 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                       >
                         Cancelar trecho
                       </button>
-                    </>
-                  )}
-                  {t.status === "EM_ANDAMENTO" && (
-                    <>
-                      <button
-                        className="primary"
-                        onClick={() =>
-                          confirm(
-                            "Concluir trecho",
-                            act(t, "concluir"),
-                            false,
-                            "A conclusão apura faltas dos estudantes confirmados sem embarque. Confira os registros de presença antes de confirmar.",
-                          )
-                        }
-                      >
-                        Concluir e apurar faltas
-                      </button>
-                      <button
-                        className="secondary"
-                        onClick={() =>
-                          setAction({
-                            title: "Registrar embarque por código",
-                            fields: [
-                              field(
-                                "qr",
-                                "Conteúdo do QR de embarque",
-                                "textarea",
-                              ),
-                            ],
-                            path: act(t, "embarques"),
-                          })
-                        }
-                      >
-                        Registrar código de embarque
-                      </button>
-                    </>
-                  )}
-                </div>
+                        </>
+                      )}
+                    </div>
+                  </details>
+                )}
               </section>
             ))}
           </div>
@@ -753,7 +825,9 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                         </strong>
                         <p className="muted">
                           Matrícula {p.estudante?.matricula} ·{" "}
-                          {p.alocacao || "Em espera"}
+                          {p.alocacao === "EXTRA" ? "Veículo extra" : p.alocacao ? "Ônibus" : "Em espera"}
+                          {view.trecho?.paradas?.find((x: RecordData) => x.id === p.origemId) &&
+                            ` · Embarca em ${view.trecho.paradas.find((x: RecordData) => x.id === p.origemId).nome}`}
                         </p>
                       </div>
                       {view.type === "passageiros" &&
@@ -792,7 +866,13 @@ export function Trips({ notify }: { notify: (s: string) => void }) {
                             Registrar embarque
                           </button>
                         ) : (
-                          <span className="muted">Sem embarque</span>
+                          <span className="muted">
+                            {["ABERTO", "FECHADO"].includes(view.trecho?.status)
+                              ? "Confirmado · aguardando a saída"
+                              : view.trecho?.status === "CONCLUIDO"
+                                ? "Não embarcou"
+                                : "Sem embarque"}
+                          </span>
                         ))}
                     </div>
                   ))

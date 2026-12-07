@@ -4,6 +4,7 @@ import {
   Bell,
   Bus,
   CalendarDays,
+  ChevronDown,
   ChevronRight,
   CircleUserRound,
   ClipboardList,
@@ -17,6 +18,7 @@ import {
   Megaphone,
   Menu,
   Route,
+  Search,
   ShieldCheck,
   Truck,
   Users,
@@ -33,43 +35,76 @@ import { Trips } from "../components/trips";
 import { Discipline } from "../components/discipline";
 import { Finance } from "../components/finance";
 
+// Menu pela rotina: o que se usa todo dia em cima; cadastros que quase não mudam ficam recolhidos.
 const navigation = [
   {
-    label: "VISÃO GERAL",
+    label: "HOJE",
     items: [
       { key: "inicio", label: "Início", icon: Home },
       { key: "viagens", label: "Viagens e operação", icon: Bus },
-      { key: "escalas", label: "Escalas semanais", icon: CalendarDays },
-      { key: "avisos", label: "Avisos", icon: Megaphone },
     ],
   },
   {
-    label: "NOSSA COMUNIDADE",
+    label: "PESSOAS",
     items: [
       { key: "estudantes", label: "Estudantes", icon: GraduationCap },
       { key: "motoristas", label: "Motoristas", icon: CircleUserRound },
-      { key: "usuarios", label: "Operadores e contas", icon: Users },
+      { key: "usuarios", label: "Operadores", icon: Users },
+    ],
+  },
+  {
+    label: "FINANCEIRO",
+    items: [{ key: "financeiro", label: "Carteiras e recargas", icon: Wallet }],
+  },
+  {
+    label: "ACOMPANHAMENTO",
+    items: [
       {
         key: "disciplina",
         label: "Faltas e advertências",
         icon: ClipboardList,
       },
-      { key: "financeiro", label: "Carteiras e recargas", icon: Wallet },
+      { key: "avisos", label: "Avisos", icon: Megaphone },
     ],
   },
   {
-    label: "CAMINHOS E ESTRUTURA",
+    label: "PLANEJAMENTO",
+    items: [
+      { key: "escalas", label: "Escalas semanais", icon: CalendarDays },
+      { key: "rotas", label: "Rotas", icon: Route },
+      { key: "pontos", label: "Pontos de parada", icon: MapPin },
+      { key: "veiculos", label: "Veículos", icon: Truck },
+    ],
+  },
+  {
+    label: "CADASTROS",
+    recolhido: true,
     items: [
       { key: "instituicoes", label: "Instituições", icon: Landmark },
       { key: "unidades", label: "Unidades de ensino", icon: GraduationCap },
-      { key: "pontos", label: "Pontos de parada", icon: MapPin },
-      { key: "rotas", label: "Rotas", icon: Route },
-      { key: "veiculos", label: "Veículos", icon: Truck },
       { key: "cidades", label: "Cidades", icon: MapPin },
       { key: "semestres", label: "Semestres letivos", icon: CalendarDays },
     ],
   },
 ];
+const telas = navigation.flatMap((g) => g.items);
+// Busca sem acento e sem maiúscula: "estudante" acha "Estudantes", "recarga" acha "Carteiras e recargas".
+const semAcento = (texto: string) =>
+  texto.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
+const combina = (rotulo: string, busca: string) =>
+  semAcento(rotulo).includes(semAcento(busca.trim()));
+
+// Quantos itens esperam o operador: cadastros de estudantes e recargas pendentes.
+async function contarPendencias() {
+  const [estudantes, recargas] = await Promise.all([
+    api("estudantes?statusCadastro=PENDENTE&limite=100"),
+    api("operador/recargas?status=PENDENTE&limite=100"),
+  ]);
+  return {
+    estudantes: rows(estudantes).length,
+    financeiro: rows(recargas).length,
+  } as Record<string, number>;
+}
 function Logo() {
   return (
     <div className="logo">
@@ -103,6 +138,10 @@ export default function Page() {
     initial?: RecordData;
     save: (d: RecordData) => Promise<void>;
   } | null>(null);
+  const [pendencias, setPendencias] = useState<Record<string, number>>({}),
+    // null = busca fechada; texto = busca aberta com o que foi digitado.
+    [busca, setBusca] = useState<string | null>(null),
+    [cadastrosAberto, setCadastrosAberto] = useState(false);
   const notify = useCallback((message: string) => setToast(message), []);
   useEffect(() => {
     if (!toast) return;
@@ -139,7 +178,30 @@ export default function Page() {
     window.addEventListener("unibus:sessao-expirada", expired);
     return () => window.removeEventListener("unibus:sessao-expirada", expired);
   }, []);
+  // Contadores do menu: ao entrar, a cada minuto e a cada troca de tela (aprovar algo muda o número).
+  useEffect(() => {
+    if (!user) return;
+    const atualizar = () =>
+      contarPendencias()
+        .then(setPendencias)
+        .catch(() => undefined);
+    void atualizar();
+    const intervalo = setInterval(atualizar, 60_000);
+    return () => clearInterval(intervalo);
+  }, [user, section]);
+  // Ctrl+K (ou Cmd+K) abre a busca de telas.
+  useEffect(() => {
+    const atalho = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        setBusca((atual) => (atual === null ? "" : null));
+      }
+    };
+    window.addEventListener("keydown", atalho);
+    return () => window.removeEventListener("keydown", atalho);
+  }, []);
   function navigate(key: string) {
+    setBusca(null);
     setSection(key);
     setMobile(false);
     window.history.replaceState(null, "", `#${key}`);
@@ -400,26 +462,62 @@ export default function Page() {
             >
               <X size={20} />
             </button>
+            <button className="nav-search" onClick={() => setBusca("")}>
+              <Search size={16} />
+              Buscar tela…
+              <kbd>Ctrl K</kbd>
+            </button>
             <nav aria-label="Navegação principal">
-              {navigation.map((group) => (
-                <div className="nav-group" key={group.label}>
-                  <p>{group.label}</p>
-                  {group.items.map(({ key, label, icon: Icon }) => (
-                    <button
-                      key={key}
-                      className={
-                        section === key ? "nav-item active" : "nav-item"
-                      }
-                      aria-current={section === key ? "page" : undefined}
-                      onClick={() => navigate(key)}
-                    >
-                      <Icon size={19} />
-                      {label}
-                      {section === key && <span className="nav-dot" />}
-                    </button>
-                  ))}
-                </div>
-              ))}
+              {navigation.map((group) => {
+                // Grupo recolhido abre sozinho quando a tela atual está nele.
+                const aberto =
+                  !group.recolhido ||
+                  cadastrosAberto ||
+                  group.items.some((i) => i.key === section);
+                return (
+                  <div className="nav-group" key={group.label}>
+                    {group.recolhido ? (
+                      <button
+                        className="nav-group-toggle"
+                        aria-expanded={aberto}
+                        onClick={() => setCadastrosAberto((v) => !v)}
+                      >
+                        {group.label}
+                        <ChevronDown
+                          size={14}
+                          className={aberto ? "aberto" : ""}
+                        />
+                      </button>
+                    ) : (
+                      <p>{group.label}</p>
+                    )}
+                    {aberto &&
+                      group.items.map(({ key, label, icon: Icon }) => (
+                        <button
+                          key={key}
+                          className={
+                            section === key ? "nav-item active" : "nav-item"
+                          }
+                          aria-current={section === key ? "page" : undefined}
+                          onClick={() => navigate(key)}
+                        >
+                          <Icon size={19} />
+                          {label}
+                          {pendencias[key] ? (
+                            <span
+                              className="nav-count"
+                              aria-label={`${pendencias[key]} ${pendencias[key] === 1 ? "pendente" : "pendentes"}`}
+                            >
+                              {pendencias[key] > 99 ? "99+" : pendencias[key]}
+                            </span>
+                          ) : (
+                            section === key && <span className="nav-dot" />
+                          )}
+                        </button>
+                      ))}
+                  </div>
+                );
+              })}
             </nav>
             <div className="sidebar-bottom">
               <span className="community-dot" /> Juntos no mesmo caminho.
@@ -589,6 +687,43 @@ export default function Page() {
         </Modal>
       )}
       {editor && <Editor {...editor} close={() => setEditor(null)} />}
+      {busca !== null && user && (
+        <Modal title="Ir para…" close={() => setBusca(null)}>
+          <div className="modal-content quick-search">
+            <input
+              // A janela (dialog) foca o primeiro botão ao abrir; o campo pega o foco logo depois.
+              ref={(campo) => {
+                if (campo) setTimeout(() => campo.focus(), 0);
+              }}
+              aria-label="Buscar tela"
+              placeholder="Digite: viagens, recargas, rotas…"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => {
+                const primeira = telas.find((t) => combina(t.label, busca));
+                if (e.key === "Enter" && primeira) navigate(primeira.key);
+              }}
+            />
+            <div className="quick-results">
+              {telas
+                .filter((t) => combina(t.label, busca))
+                .map(({ key, label, icon: Icon }) => (
+                  <button
+                    key={key}
+                    className="nav-item"
+                    onClick={() => navigate(key)}
+                  >
+                    <Icon size={18} />
+                    {label}
+                    {pendencias[key] ? (
+                      <span className="nav-count">{pendencias[key]}</span>
+                    ) : null}
+                  </button>
+                ))}
+            </div>
+          </div>
+        </Modal>
+      )}
     </>
   );
 }
