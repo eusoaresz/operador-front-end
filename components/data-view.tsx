@@ -71,6 +71,9 @@ const names: Record<string, string> = {
   tipoMime: "Formato",
   tamanhoBytes: "Tamanho em bytes",
 };
+export const nomeCampo = (k: string) =>
+  names[k] ||
+  k.replace(/([A-Z])/g, " $1").replace(/^./, (c) => c.toUpperCase());
 export function Badge({ value }: { value: any }) {
   const text =
     typeof value === "boolean"
@@ -96,6 +99,7 @@ export function Badge({ value }: { value: any }) {
             "CANCELADO",
             "REJEITADO",
             "REJEITADA",
+            "ESTORNADA",
             "INATIVA",
           ].includes(value)
         ? "red"

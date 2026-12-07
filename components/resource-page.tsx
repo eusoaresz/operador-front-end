@@ -27,6 +27,52 @@ import {
 import { Editor, Modal } from "./form";
 import { Badge, Detail } from "./data-view";
 import { Photo } from "./photo";
+import { EscalaDetail, SemanaEscalas } from "./escalas";
+import { ListaRotas, RotaDetail } from "./rotas";
+import { ListaVeiculos, VeiculoDetail } from "./veiculos";
+import { Historico } from "./historico";
+import { ListaPontos, PontoDetail } from "./pontos";
+import {
+  CidadeDetail,
+  InstituicaoDetail,
+  ListaCidades,
+  ListaInstituicoes,
+  ListaSemestres,
+  ListaUnidades,
+  SemestreDetail,
+  UnidadeDetail,
+} from "./cadastros";
+import {
+  AvisoDetail,
+  CelulaAviso,
+  DriverDetail,
+  OperatorDetail,
+  StudentDetail,
+  acoesCadastro,
+  situacaoCnh,
+} from "./fichas";
+
+// Cadastros pequenos que carregam tudo de uma vez, sem paginação.
+const TUDO = [
+  "escalas",
+  "pontos",
+  "instituicoes",
+  "unidades",
+  "cidades",
+  "semestres",
+];
+
+// Desativados ficam escondidos por padrão nestes cadastros; "Mostrar inativos" traz de volta.
+const inativo: Record<string, (x: RecordData) => boolean> = {
+  veiculos: (x) => x.ativo === false,
+  pontos: (x) => x.ativo === false,
+  instituicoes: (x) => x.ativa === false,
+  unidades: (x) => x.ativa === false,
+  usuarios: (x) => x.status === "INATIVA",
+  motoristas: (x) => x.usuario?.status === "INATIVA",
+  estudantes: (x) =>
+    x.statusCadastro === "ENCERRADO" || x.usuario?.status === "INATIVA",
+};
 
 type Edit = {
   title: string;
@@ -50,14 +96,17 @@ export function ResourcePage({
     [next, setNext] = useState(false),
     [busy, setBusy] = useState(true),
     [error, setError] = useState("");
+  const [mostrarInativos, setMostrarInativos] = useState(false);
   const [query, setQuery] = useState(""),
-    [status, setStatus] = useState(""),
-    [profile, setProfile] = useState("");
+    [status, setStatus] = useState("");
   const [edit, setEdit] = useState<Edit | null>(null),
-    [detail, setDetail] = useState<{ title: string; data: any } | null>(null),
+    [detail, setDetail] = useState<{
+      title: string;
+      data: any;
+      historico?: boolean;
+    } | null>(null),
     [selected, setSelected] = useState<RecordData | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
-  const [lookup, setLookup] = useState<Record<string, string>>({});
   const load = useCallback(async () => {
     setBusy(true);
     setError("");
@@ -71,36 +120,33 @@ export function ResourcePage({
           r.key === "estudantes" ? "statusCadastro" : "status",
           status,
         );
-      if (profile) params.set("perfil", profile);
+      // Contas de estudante e motorista são cuidadas nas fichas de cada um.
+      if (r.key === "usuarios") params.set("perfil", "OPERADOR");
+      // A grade da semana e os pontos agrupados por cidade carregam tudo de uma vez.
+      if (TUDO.includes(r.key)) {
+        setData(await all(r.path));
+        setNext(false);
+        return;
+      }
       const response = await api(`${r.path}?${params}`);
-      setData(rows(response));
+      // A lista de rotas não traz as paradas; o detalhe de cada uma mostra o trajeto no card.
+      setData(
+        r.key === "rotas"
+          ? await Promise.all(
+              rows(response).map((x: RecordData) => api(`${r.path}/${x.id}`)),
+            )
+          : rows(response),
+      );
       setNext(!!response?.meta?.temProxima);
     } catch (e) {
       setError((e as Error).message);
     } finally {
       setBusy(false);
     }
-  }, [r, pagina, status, profile]);
+  }, [r, pagina, status]);
   useEffect(() => {
     void load();
   }, [load]);
-  useEffect(() => {
-    if (r.key !== "unidades") return;
-    let active = true;
-    Promise.all([all("instituicoes"), all("pontos-parada")])
-      .then((groups) => {
-        if (active)
-          setLookup(
-            Object.fromEntries(groups.flat().map((x) => [x.id, x.nome])),
-          );
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
-    return () => {
-      active = false;
-    };
-  }, [r.key]);
   const base = r.key === "avisos" ? "avisos" : r.path;
   async function inspect(item: RecordData) {
     setError("");
@@ -113,6 +159,11 @@ export function ResourcePage({
       setError((e as Error).message);
     }
   }
+  // Foto, editor e disciplina abrem por cima da ficha; ao fechar, ela volta.
+  // Na tela de operadores o próprio registro é a conta.
+  const conta = selected?.usuario ?? selected;
+  const voltar = () =>
+    selected && setDetail({ title: titleOf(selected), data: selected });
   async function editing(item: RecordData) {
     try {
       const value = await api(`${r.path}/${item.id}`);
@@ -189,15 +240,30 @@ export function ResourcePage({
       setDetail({
         title: `Histórico · ${titleOf(item)}`,
         data: await all(`${base}/${item.id}/historico`),
+        historico: true,
       });
     } catch (e) {
       setError((e as Error).message);
     }
   }
-  const visible = data.filter((item) =>
-    titleOf(item)
-      .toLocaleLowerCase("pt-BR")
-      .includes(query.toLocaleLowerCase("pt-BR")),
+  // Com uma situação escolhida no filtro, ela manda: não esconde nada.
+  const esconder =
+    inativo[r.key] && !mostrarInativos && !status ? inativo[r.key] : null;
+  const ocultos = esconder ? data.filter(esconder).length : 0;
+  const visible = data.filter(
+    (item) =>
+      !esconder?.(item) &&
+      (r.key === "escalas"
+        ? [
+            item.rota?.nome,
+            item.motorista?.usuario?.nome,
+            item.veiculo?.identificacao,
+            item.veiculo?.placa,
+          ].join(" ")
+        : titleOf(item)
+      )
+        .toLocaleLowerCase("pt-BR")
+        .includes(query.toLocaleLowerCase("pt-BR")),
   );
   return (
     <>
@@ -222,7 +288,7 @@ export function ResourcePage({
                 r.key === "usuarios"
                   ? "A conta nasce aguardando ativação. Depois do cadastro, altere sua situação para Ativa."
                   : r.key === "estudantes"
-                    ? "Cadastro acadêmico aprovado e carteira são criados juntos. Ative a conta em Operadores e contas para liberar o login."
+                    ? "Cadastro acadêmico aprovado, carteira e conta ativa são criados juntos: o estudante já pode entrar no app."
                     : undefined,
             })
           }
@@ -295,22 +361,18 @@ export function ResourcePage({
               ))}
             </select>
           )}
-          {r.key === "usuarios" && (
-            <select
-              aria-label="Filtrar perfil"
-              value={profile}
-              onChange={(e) => {
-                setProfile(e.target.value);
-                setPagina(1);
-              }}
-            >
-              <option value="">Todos os perfis</option>
-              {options("OPERADOR", "ESTUDANTE", "MOTORISTA").map((o) => (
-                <option key={o.value} value={o.value}>
-                  {o.label}
-                </option>
-              ))}
-            </select>
+          {inativo[r.key] && !status && (
+            <label className="mostrar-inativos">
+              <input
+                type="checkbox"
+                checked={mostrarInativos}
+                onChange={(e) => setMostrarInativos(e.target.checked)}
+              />
+              Mostrar inativos
+              {!mostrarInativos && ocultos > 0 && (
+                <span className="muted"> ({ocultos} ocultos)</span>
+              )}
+            </label>
           )}
           <button className="icon" aria-label="Atualizar lista" onClick={load}>
             <RefreshCw size={18} />
@@ -328,6 +390,71 @@ export function ResourcePage({
           <div className="empty" role="status">
             Buscando os registros…
           </div>
+        ) : r.key === "instituicoes" ? (
+          <ListaInstituicoes
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "unidades" ? (
+          <ListaUnidades
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "cidades" ? (
+          <ListaCidades
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "semestres" ? (
+          <ListaSemestres itens={visible} abrir={inspect} />
+        ) : r.key === "pontos" ? (
+          <ListaPontos
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "veiculos" ? (
+          <ListaVeiculos
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "rotas" ? (
+          <ListaRotas
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            historico={history}
+          />
+        ) : r.key === "escalas" ? (
+          <SemanaEscalas
+            itens={visible}
+            abrir={inspect}
+            editar={editing}
+            situacao={changeStatus}
+            novo={(diaSemana, turno) =>
+              setEdit({
+                title: `Cadastrar ${r.singular}`,
+                fields: r.fields,
+                initial: { diaSemana, turno },
+                path: base,
+              })
+            }
+          />
         ) : (
           <>
             <div className="table-scroll">
@@ -347,18 +474,32 @@ export function ResourcePage({
                         const value = get(item, key);
                         return (
                           <td key={key}>
-                            {[
-                              "status",
-                              "usuario.status",
-                              "statusCadastro",
-                              "ativo",
-                              "ativa",
-                            ].includes(key) ? (
+                            {r.key === "avisos" ? (
+                              <CelulaAviso a={item} campo={key} />
+                            ) : [
+                                "status",
+                                "usuario.status",
+                                "statusCadastro",
+                                "statusConta",
+                                "ativo",
+                                "ativa",
+                              ].includes(key) && value !== undefined ? (
                               <Badge value={value} />
-                            ) : key.endsWith("Id") ? (
-                              lookup[value] || "—"
                             ) : key === "validadeCnh" ? (
-                              date(value)
+                              <>
+                                {date(value)}
+                                {(() => {
+                                  const cnh = situacaoCnh(value);
+                                  return cnh && cnh.tom !== "green" ? (
+                                    <span
+                                      className={`badge ${cnh.tom}`}
+                                      style={{ marginLeft: 8 }}
+                                    >
+                                      {cnh.texto}
+                                    </span>
+                                  ) : null;
+                                })()}
+                              </>
                             ) : ["inicio", "fim"].includes(key) ? (
                               dateTime(value)
                             ) : (
@@ -431,29 +572,31 @@ export function ResourcePage({
             )}
           </>
         )}
-        <div className="pagination">
-          <span>
-            Página {pagina} · {data.length} registros carregados
-          </span>
-          <div>
-            <button
-              className="secondary"
-              disabled={pagina === 1 || busy}
-              onClick={() => setPagina((p) => p - 1)}
-            >
-              <ChevronLeft size={16} />
-              Anterior
-            </button>
-            <button
-              className="secondary"
-              disabled={!next || busy}
-              onClick={() => setPagina((p) => p + 1)}
-            >
-              Próxima
-              <ChevronRight size={16} />
-            </button>
+        {!TUDO.includes(r.key) && (
+          <div className="pagination">
+            <span>
+              Página {pagina} · {data.length} registros carregados
+            </span>
+            <div>
+              <button
+                className="secondary"
+                disabled={pagina === 1 || busy}
+                onClick={() => setPagina((p) => p - 1)}
+              >
+                <ChevronLeft size={16} />
+                Anterior
+              </button>
+              <button
+                className="secondary"
+                disabled={!next || busy}
+                onClick={() => setPagina((p) => p + 1)}
+              >
+                Próxima
+                <ChevronRight size={16} />
+              </button>
+            </div>
           </div>
-        </div>
+        )}
       </section>
       {detail && (
         <Modal
@@ -464,10 +607,92 @@ export function ResourcePage({
           }}
         >
           <div className="modal-content">
-            <Detail data={detail.data} />
+            {detail.historico ? (
+              <Historico itens={detail.data} />
+            ) : r.key === "estudantes" &&
+              selected &&
+              detail.data === selected ? (
+              <StudentDetail e={selected} />
+            ) : r.key === "motoristas" &&
+              selected &&
+              detail.data === selected ? (
+              <DriverDetail m={selected} />
+            ) : r.key === "usuarios" && selected && detail.data === selected ? (
+              <OperatorDetail o={selected} />
+            ) : r.key === "avisos" && selected && detail.data === selected ? (
+              <AvisoDetail a={selected} />
+            ) : selected &&
+              detail.data === selected &&
+              r.key === "instituicoes" ? (
+              <InstituicaoDetail i={selected} />
+            ) : selected && detail.data === selected && r.key === "unidades" ? (
+              <UnidadeDetail u={selected} />
+            ) : selected && detail.data === selected && r.key === "cidades" ? (
+              <CidadeDetail c={selected} />
+            ) : selected &&
+              detail.data === selected &&
+              r.key === "semestres" ? (
+              <SemestreDetail s={selected} />
+            ) : r.key === "pontos" && selected && detail.data === selected ? (
+              <PontoDetail p={selected} />
+            ) : r.key === "veiculos" && selected && detail.data === selected ? (
+              <VeiculoDetail v={selected} />
+            ) : r.key === "rotas" && selected && detail.data === selected ? (
+              <RotaDetail r={selected} />
+            ) : r.key === "escalas" && selected && detail.data === selected ? (
+              <EscalaDetail e={selected} />
+            ) : (
+              <Detail data={detail.data} />
+            )}
+            {selected && detail.data !== selected && (
+              <div className="action-grid">
+                <button className="secondary" onClick={voltar}>
+                  Voltar ao cadastro
+                </button>
+              </div>
+            )}
             {selected &&
+              detail.data === selected &&
               ["usuarios", "estudantes", "motoristas"].includes(r.key) && (
                 <div className="action-grid">
+                  {/* Nome, e-mail e telefone ficam na conta; editar o cadastro só mexe nos dados do perfil. */}
+                  {r.key !== "usuarios" && (
+                    <button
+                      className="secondary"
+                      onClick={async () => {
+                        try {
+                          const conta = await api(
+                            `usuarios/${selected.usuario.id}`,
+                          );
+                          setDetail(null);
+                          setEdit({
+                            title: `Dados pessoais · ${conta.nome}`,
+                            fields: [
+                              ...identity.filter(
+                                (f) => !["cpf", "senha"].includes(f.name),
+                              ),
+                              reason,
+                            ],
+                            // O campo de data espera AAAA-MM-DD, não o ISO completo.
+                            initial: {
+                              ...conta,
+                              dataNascimento: conta.dataNascimento?.slice(
+                                0,
+                                10,
+                              ),
+                            },
+                            path: `usuarios/${conta.id}/dados`,
+                            method: "PATCH",
+                            partial: true,
+                          });
+                        } catch (e) {
+                          setError((e as Error).message);
+                        }
+                      }}
+                    >
+                      Editar dados pessoais
+                    </button>
+                  )}
                   <button
                     className="secondary"
                     onClick={() => {
@@ -481,20 +706,54 @@ export function ResourcePage({
                   >
                     Alterar ou remover foto
                   </button>
+                  {conta && (
+                    <>
+                      {/* Aprovar o cadastro não libera o login: a conta é ativada à parte. */}
+                      <button
+                        className={
+                          conta.status === "ATIVA" ? "secondary" : "primary"
+                        }
+                        onClick={() => {
+                          setDetail(null);
+                          setEdit({
+                            title: `Situação da conta · ${conta.nome}`,
+                            fields: [
+                              field("status", "Situação da conta", "select", {
+                                options: options(
+                                  "ATIVA",
+                                  "BLOQUEADA",
+                                  "INATIVA",
+                                ),
+                              }),
+                              reason,
+                            ],
+                            initial: {
+                              status:
+                                conta.status === "AGUARDANDO_ATIVACAO"
+                                  ? "ATIVA"
+                                  : conta.status,
+                            },
+                            path: `usuarios/${conta.id}/status`,
+                            method: "PATCH",
+                            help: "Só com a conta ativa é possível entrar no app.",
+                          });
+                        }}
+                      >
+                        {conta.status === "ATIVA"
+                          ? "Alterar situação da conta"
+                          : "Ativar conta"}
+                      </button>
+                    </>
+                  )}
                 </div>
               )}
-            {selected && r.key === "estudantes" && (
+            {selected && detail.data === selected && r.key === "estudantes" && (
               <div className="action-grid">
-                {[
-                  "aprovar",
-                  "rejeitar",
-                  "suspender",
-                  "reativar",
-                  "encerrar",
-                  "reabrir",
-                ].map((action) => (
+                {acoesCadastro(selected.statusCadastro).map((action) => (
                   <button
-                    className="secondary"
+                    className={
+                      action === "encerrar" ? "danger-outline" : "secondary"
+                    }
                     key={action}
                     onClick={() => {
                       setDetail(null);
@@ -576,20 +835,49 @@ export function ResourcePage({
         </Modal>
       )}
       {photo && (
-        <Photo id={photo} close={() => setPhoto(null)} notify={notify} />
+        <Photo
+          id={photo}
+          close={() => {
+            setPhoto(null);
+            voltar();
+          }}
+          notify={notify}
+        />
       )}
       {edit && (
         <Editor
           {...edit}
-          close={() => setEdit(null)}
+          close={() => {
+            setEdit(null);
+            voltar();
+          }}
           save={async (d) => {
             const mapped = edit.map ? edit.map(d) : d;
+            let resposta;
             if (edit.title === "Completar conta de motorista existente") {
               const { usuarioId, ...body } = mapped;
-              await api(`motoristas/usuarios/${usuarioId}`, "POST", body);
-            } else await api(edit.path, edit.method || "POST", mapped);
-            notify("Tudo certo! Os dados foram salvos.");
+              resposta = await api(
+                `motoristas/usuarios/${usuarioId}`,
+                "POST",
+                body,
+              );
+            } else
+              resposta = await api(edit.path, edit.method || "POST", mapped);
+            // Escala: o back conta quantas viagens futuras receberam o motorista/veículo novo.
+            const atualizadas = resposta?.viagensAtualizadas ?? 0;
+            const falhas: string[] = resposta?.falhas ?? [];
+            notify(
+              atualizadas || falhas.length
+                ? `Escala salva. ${atualizadas} ${atualizadas === 1 ? "viagem futura atualizada" : "viagens futuras atualizadas"}${
+                    falhas.length
+                      ? `; ${falhas.length} não puderam mudar: ${falhas[0]}`
+                      : ""
+                  }.`
+                : "Tudo certo! Os dados foram salvos.",
+            );
             void load();
+            // Recarrega a ficha com os dados salvos.
+            if (selected) void inspect(selected);
           }}
         />
       )}

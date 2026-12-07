@@ -66,6 +66,7 @@ export const labels: Record<string, string> = {
   VIAGENS: "Viagens",
   APROVADA: "Aprovada",
   REJEITADA: "Rejeitada",
+  ESTORNADA: "Estornada",
   EM_ESPERA: "Em espera",
   CONFIRMADA: "Confirmada",
 };
@@ -104,14 +105,13 @@ const cnh = [
 export const resources: Resource[] = [
   {
     key: "usuarios",
-    title: "Operadores e contas",
+    title: "Operadores",
     singular: "operador",
     path: "usuarios",
     description: "Quem cuida do UniBus, com o acesso certo para cada pessoa.",
     fields: identity,
     columns: [
       ["nome", "Nome"],
-      ["perfil", "Perfil"],
       ["status", "Conta"],
     ],
     status: "status",
@@ -141,6 +141,7 @@ export const resources: Resource[] = [
       ["matricula", "Matrícula"],
       ["unidadeEnsino.nome", "Unidade"],
       ["statusCadastro", "Cadastro"],
+      ["statusConta", "Conta"],
     ],
   },
   {
@@ -366,6 +367,7 @@ export const resources: Resource[] = [
       ["titulo", "Aviso"],
       ["categoria", "Categoria"],
       ["publicoPerfil", "Público"],
+      ["expiraEm", "Disponível até"],
       ["ativo", "Situação"],
     ],
     status: "ativo",
@@ -400,4 +402,6 @@ export const titleOf = (item: RecordData) =>
   item.identificacao ||
   item.titulo ||
   item.nomeRota ||
-  "Registro";
+  (item.diaSemana && item.rota
+    ? `${labels[item.diaSemana]} · ${labels[item.turno]} · ${item.rota.nome}`
+    : "Registro");

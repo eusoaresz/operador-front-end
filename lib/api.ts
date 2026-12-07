@@ -84,13 +84,25 @@ export async function api(
         : response.status === 404 && !data
           ? "O servidor configurado não possui esta rota. Confira BACKEND_URL e reinicie o front-end."
           : response.status >= 500
-          ? "Não foi possível acessar o servidor. Confira se o back-end está iniciado."
-          : "Não foi possível concluir a ação.",
+            ? "Não foi possível acessar o servidor. Confira se o back-end está iniciado."
+            : "Não foi possível concluir a ação.",
       response.status,
       data?.campos || (typeof data?.erro === "object" ? data.erro : {}),
     );
   }
   return data;
+}
+// A foto exige o token, então não dá para usar a URL direto num <img>. Sem foto, devolve null.
+export async function fotoUsuario(usuarioId: string): Promise<string | null> {
+  try {
+    const res = await fetch(`/api/v1/usuarios/${usuarioId}/foto`, {
+      cache: "no-store",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    });
+    return res.ok ? URL.createObjectURL(await res.blob()) : null;
+  } catch {
+    return null;
+  }
 }
 export const rows = (value: any): any[] =>
   Array.isArray(value) ? value : value?.dados || [];
